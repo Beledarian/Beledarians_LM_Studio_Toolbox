@@ -340,10 +340,34 @@ function parseLooseObject(insideBraces: string): Record<string, unknown> | null 
 
   normalized = normalized.replace(/(^|[{,]\s*)([a-zA-Z_][\w-]*)\s*:/g, "$1\"$2\":");
   normalized = normalized.replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, (_match, inner: string) => {
-    const escapedInner = inner
-      .replace(/\\'/g, "'")
-      .replace(/"/g, "\\\"");
-    return `"${escapedInner}"`;
+    const decoded = inner.replace(/\\(u[0-9a-fA-F]{4}|[\s\S])/g, (_esc, seq: string) => {
+      switch (seq) {
+        case "'":
+          return "'";
+        case "\"":
+          return "\"";
+        case "\\":
+          return "\\";
+        case "/":
+          return "/";
+        case "b":
+          return "\b";
+        case "f":
+          return "\f";
+        case "n":
+          return "\n";
+        case "r":
+          return "\r";
+        case "t":
+          return "\t";
+        default:
+          if (seq.startsWith("u")) {
+            return String.fromCharCode(parseInt(seq.slice(1), 16));
+          }
+          return `\\${seq}`;
+      }
+    });
+    return JSON.stringify(decoded);
   });
 
   const parsed = tryParseJson(`{${normalized}}`);

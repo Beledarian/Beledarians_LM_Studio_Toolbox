@@ -624,3 +624,25 @@ test("iteration count logging helps diagnose timeout vs iteration issues", () =>
   // All these logs help diagnose what happened during the loop
   assert.ok(logMessages.length > 0, "Debug logging provides visibility into loop behavior");
 });
+
+test("parseLooseObject handles escaped quotes and backslashes inside single-quoted strings", () => {
+  const withEscapedQuotes = parseSubAgentResponseMessage({
+    content: "<|tool_call>call:save_file{file_name: 'notes.txt', content: 'say \\\"hi\\\" and \"bye\"'}<tool_call|>",
+  });
+  assert.equal(withEscapedQuotes.toolCall.tool, "save_file");
+  assert.equal(withEscapedQuotes.toolCall.args.file_name, "notes.txt");
+  assert.equal(withEscapedQuotes.toolCall.args.content, 'say "hi" and "bye"');
+
+  const withEscapedBackslashAndQuote = parseSubAgentResponseMessage({
+    content: "<|tool_call>call:save_file{file_name: 'a.txt', content: 'a\\\\\\'b and c\\\\\\\"d'}<tool_call|>",
+  });
+  assert.equal(withEscapedBackslashAndQuote.toolCall.tool, "save_file");
+  assert.equal(withEscapedBackslashAndQuote.toolCall.args.content, "a\\'b and c\\\"d");
+
+  const withUnknownBackslashAndStandardEscapes = parseSubAgentResponseMessage({
+    content: "<|tool_call>call:save_file{file_name: 'C:\\Users\\work\\demo.txt', content: 'line1\\nline2\\t\\u0041'}<tool_call|>",
+  });
+  assert.equal(withUnknownBackslashAndStandardEscapes.toolCall.tool, "save_file");
+  assert.equal(withUnknownBackslashAndStandardEscapes.toolCall.args.file_name, "C:\\Users\\work\\demo.txt");
+  assert.equal(withUnknownBackslashAndStandardEscapes.toolCall.args.content, "line1\nline2\tA");
+});
