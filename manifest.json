@@ -3,5 +3,5 @@
   "runner": "node",
   "owner": "beledarian",
   "name": "beledarians-lm-studio-tools",
-  "revision": 3
+  "revision": 33
 }
