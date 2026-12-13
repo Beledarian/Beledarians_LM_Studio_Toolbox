@@ -2574,6 +2574,7 @@ Always assume relative paths are from this directory.`;
           currentSystemPrompt += `\n\n## Optional Handoff Message\nIf you want the main agent to relay your findings, include either:\n1) [HANDOFF_MESSAGE]...[/HANDOFF_MESSAGE]\nOR\n2) JSON with a \`handoff_message\` field (optionally with \`response\` or \`final_response\`).`;
 
           currentSystemPrompt += `\n\n## Task Completion & Early Exit\nIf you have successfully completed your task, output 'TASK_COMPLETED'.\nIf you cannot complete the task (e.g., due to system limitations, missing files, or inaccessible paths), output 'TASK_FAILED' to abort early.`;
+          currentSystemPrompt += `\n\n## Tool Call Format Rule\nEmit tool calls ONLY as a single flat JSON object, exactly like {"tool": "tool_name", "args": {"arg_name": "value"}}. Never use XML-style blocks such as <function=...> or <parameter=...>, and never wrap the JSON in prose or commentary.`;
 
           const msgList = [
             { role: "system", content: currentSystemPrompt },
