@@ -2600,7 +2600,7 @@ Always assume relative paths are from this directory.`;
                   model: modelId,
                   messages: msgList,
                   temperature: 0.7,
-                  stream: false
+                  stream: true
                 })
               });
 
@@ -2614,7 +2614,52 @@ Always assume relative paths are from this directory.`;
                 return { error: `API Error: ${response.status}${details}`, filesModified };
               }
 
-              const data = await response.json();
+              let aggContent = "";
+              let aggReasoning = "";
+              let aggFinish: string | null = null;
+              const aggToolCalls: { id?: string; type: "function"; function: { name: string; arguments: string } }[] = [];
+              const reader = response.body!.getReader();
+              const decoder = new TextDecoder();
+              let buffer = "";
+              for (;;) {
+                const chunk = await reader.read();
+                if (chunk.done) break;
+                buffer += decoder.decode(chunk.value, { stream: true });
+                let newlineIdx: number;
+                while ((newlineIdx = buffer.indexOf("\n")) !== -1) {
+                  const line = buffer.slice(0, newlineIdx).trim();
+                  buffer = buffer.slice(newlineIdx + 1);
+                  if (!line.startsWith("data:")) continue;
+                  const payload = line.slice(5).trim();
+                  if (payload === "[DONE]" || !payload) continue;
+                  let event: any;
+                  try { event = JSON.parse(payload); } catch { continue; }
+                  const choice0 = event?.choices?.[0];
+                  const delta = choice0?.delta || {};
+                  if (typeof delta.content === "string") aggContent += delta.content;
+                  else if (Array.isArray(delta.content)) { for (const part of delta.content) { if (part && typeof part.text === "string") aggContent += part.text; } }
+                  if (typeof delta.reasoning_content === "string") aggReasoning += delta.reasoning_content;
+                  if (choice0?.finish_reason) aggFinish = choice0.finish_reason;
+                  if (Array.isArray(delta.tool_calls)) {
+                    for (const tc of delta.tool_calls) {
+                      let slot: (typeof aggToolCalls)[number] | null = null;
+                      if (tc && tc.id) slot = aggToolCalls.find(x => x.id === tc.id) || null;
+                      else if (tc?.function?.name) slot = aggToolCalls.find(x => !x.id && x.function.name === tc.function.name) || null;
+                      if (!slot) {
+                        slot = { id: (tc && tc.id) || undefined, type: "function", function: { name: (tc?.function?.name) || "", arguments: "" } };
+                        aggToolCalls.push(slot);
+                      }
+                      if (tc?.id && !slot.id) slot.id = tc.id;
+                      if (tc?.function?.name && !slot.function.name) slot.function.name = tc.function.name;
+                      if (typeof tc?.function?.arguments === "string") slot.function.arguments += tc.function.arguments;
+                    }
+                  }
+                }
+              }
+              const aggMessage: { role: string; content: string | null; reasoning_content?: string; tool_calls?: typeof aggToolCalls } = { role: "assistant", content: aggContent || null };
+              if (aggReasoning) aggMessage.reasoning_content = aggReasoning;
+              if (aggToolCalls.length > 0) aggMessage.tool_calls = aggToolCalls;
+              const data = { choices: [{ message: aggMessage, finish_reason: aggFinish }] };
               const message = data?.choices?.[0]?.message;
               const parsedMessage = parseSubAgentResponseMessage(message);
               const content = parsedMessage.content;
