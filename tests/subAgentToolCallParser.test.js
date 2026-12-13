@@ -22,6 +22,21 @@ test("parses OpenAI tool_calls function format", () => {
   assert.equal(parsed.toolCall.args.content, "hello");
 });
 
+test("parses <function=name> tag syntax with parameter elements and args JSON", () => {
+  const paramStyle = parseSubAgentResponseMessage({
+    content: 'I will save the file.\n<function=save_file><parameter name="file_name">out.txt</parameter><parameter name="content">hello</parameter></function>',
+  });
+  assert.equal(paramStyle.toolCall.tool, "save_file");
+  assert.equal(paramStyle.toolCall.args.file_name, "out.txt");
+  assert.equal(paramStyle.toolCall.args.content, "hello");
+
+  const argsJsonStyle = parseSubAgentResponseMessage({
+    content: '<function=save_file><args>{"file_name": "a.txt", "content": "hi"}</args></function>',
+  });
+  assert.equal(argsJsonStyle.toolCall.tool, "save_file");
+  assert.equal(argsJsonStyle.toolCall.args.file_name, "a.txt");
+});
+
 test("parses Gemma tool+parameters content format", () => {
   const parsed = parseSubAgentResponseMessage({
     content: JSON.stringify({
