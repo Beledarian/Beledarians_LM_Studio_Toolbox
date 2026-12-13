@@ -2593,73 +2593,106 @@ Always assume relative paths are from this directory.`;
 
           while (loops < loopLimit) {
             try {
-              const response = await fetch(`${endpoint}/chat/completions`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  model: modelId,
-                  messages: msgList,
-                  temperature: 0.7,
-                  stream: true
-                })
-              });
+              let data: { choices: Array<{ message: Record<string, unknown>; finish_reason: string | null }> } | undefined;
+              for (let attempt = 1; attempt <= 3; attempt++) {
+                let aggContent = "";
+                let aggReasoning = "";
+                let aggFinish: string | null = null;
+                const aggToolCalls: { id?: string; type: "function"; function: { name: string; arguments: string } }[] = [];
+                let lastStreamError: { message: string; code?: string } | null = null;
+                let httpErrBody: string | null = null;
+                try {
+                  const response = await fetch(`${endpoint}/chat/completions`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      model: modelId,
+                      messages: msgList,
+                      temperature: 0.7,
+                      stream: true
+                    })
+                  });
 
-              if (!response.ok) {
-                const errorBody = await response.text().catch(() => "");
-                const compactErrorBody = errorBody.replace(/\s+/g, " ").trim().substring(0, 600);
-                if (subAgentDebugLogging) {
-                  console.log(`[Sub-Agent] API error status=${response.status} body=${compactErrorBody}`);
-                }
-                const details = compactErrorBody ? ` - ${compactErrorBody}` : "";
-                return { error: `API Error: ${response.status}${details}`, filesModified };
-              }
-
-              let aggContent = "";
-              let aggReasoning = "";
-              let aggFinish: string | null = null;
-              const aggToolCalls: { id?: string; type: "function"; function: { name: string; arguments: string } }[] = [];
-              const reader = response.body!.getReader();
-              const decoder = new TextDecoder();
-              let buffer = "";
-              for (;;) {
-                const chunk = await reader.read();
-                if (chunk.done) break;
-                buffer += decoder.decode(chunk.value, { stream: true });
-                let newlineIdx: number;
-                while ((newlineIdx = buffer.indexOf("\n")) !== -1) {
-                  const line = buffer.slice(0, newlineIdx).trim();
-                  buffer = buffer.slice(newlineIdx + 1);
-                  if (!line.startsWith("data:")) continue;
-                  const payload = line.slice(5).trim();
-                  if (payload === "[DONE]" || !payload) continue;
-                  let event: any;
-                  try { event = JSON.parse(payload); } catch { continue; }
-                  const choice0 = event?.choices?.[0];
-                  const delta = choice0?.delta || {};
-                  if (typeof delta.content === "string") aggContent += delta.content;
-                  else if (Array.isArray(delta.content)) { for (const part of delta.content) { if (part && typeof part.text === "string") aggContent += part.text; } }
-                  if (typeof delta.reasoning_content === "string") aggReasoning += delta.reasoning_content;
-                  if (choice0?.finish_reason) aggFinish = choice0.finish_reason;
-                  if (Array.isArray(delta.tool_calls)) {
-                    for (const tc of delta.tool_calls) {
-                      let slot: (typeof aggToolCalls)[number] | null = null;
-                      if (tc && tc.id) slot = aggToolCalls.find(x => x.id === tc.id) || null;
-                      else if (tc?.function?.name) slot = aggToolCalls.find(x => !x.id && x.function.name === tc.function.name) || null;
-                      if (!slot) {
-                        slot = { id: (tc && tc.id) || undefined, type: "function", function: { name: (tc?.function?.name) || "", arguments: "" } };
-                        aggToolCalls.push(slot);
+                  if (!response.ok) {
+                    const errorBody = await response.text().catch(() => "");
+                    httpErrBody = errorBody.replace(/\s+/g, " ").trim().substring(0, 600);
+                    if (subAgentDebugLogging) {
+                      console.log(`[Sub-Agent] API error status=${response.status} body=${httpErrBody}`);
+                    }
+                  } else {
+                    const reader = response.body!.getReader();
+                    const decoder = new TextDecoder();
+                    let buffer = "";
+                    for (;;) {
+                      const chunk = await reader.read();
+                      if (chunk.done) break;
+                      buffer += decoder.decode(chunk.value, { stream: true });
+                      let newlineIdx: number;
+                      while ((newlineIdx = buffer.indexOf("\n")) !== -1) {
+                        const line = buffer.slice(0, newlineIdx).trim();
+                        buffer = buffer.slice(newlineIdx + 1);
+                        if (!line.startsWith("data:")) continue;
+                        const payload = line.slice(5).trim();
+                        if (payload === "[DONE]" || !payload) continue;
+                        let event: any;
+                        try { event = JSON.parse(payload); } catch { continue; }
+                        const choice0 = event?.choices?.[0];
+                        const delta = choice0?.delta || {};
+                        if (typeof delta.content === "string") aggContent += delta.content;
+                        else if (Array.isArray(delta.content)) { for (const part of delta.content) { if (part && typeof part.text === "string") aggContent += part.text; } }
+                        if (typeof delta.reasoning_content === "string") aggReasoning += delta.reasoning_content;
+                        if (choice0?.finish_reason) aggFinish = choice0.finish_reason;
+                        if (Array.isArray(delta.tool_calls)) {
+                          for (const tc of delta.tool_calls) {
+                            let slot: (typeof aggToolCalls)[number] | null = null;
+                            if (tc && tc.id) slot = aggToolCalls.find(x => x.id === tc.id) || null;
+                            else if (tc?.function?.name) slot = aggToolCalls.find(x => !x.id && x.function.name === tc.function.name) || null;
+                            if (!slot) {
+                              slot = { id: (tc && tc.id) || undefined, type: "function", function: { name: (tc?.function?.name) || "", arguments: "" } };
+                              aggToolCalls.push(slot);
+                            }
+                            if (tc?.id && !slot.id) slot.id = tc.id;
+                            if (tc?.function?.name && !slot.function.name) slot.function.name = tc.function.name;
+                            if (typeof tc?.function?.arguments === "string") slot.function.arguments += tc.function.arguments;
+                          }
+                        }
                       }
-                      if (tc?.id && !slot.id) slot.id = tc.id;
-                      if (tc?.function?.name && !slot.function.name) slot.function.name = tc.function.name;
-                      if (typeof tc?.function?.arguments === "string") slot.function.arguments += tc.function.arguments;
                     }
                   }
+                } catch (streamErr) {
+                  const err = streamErr as { message?: string; cause?: { code?: string } };
+                  lastStreamError = { message: err?.message || String(streamErr), code: err?.cause?.code };
                 }
+
+                const buildMessage = () => {
+                  const m: Record<string, unknown> = { role: "assistant", content: aggContent || null };
+                  if (aggReasoning) m.reasoning_content = aggReasoning;
+                  if (aggToolCalls.length > 0) m.tool_calls = aggToolCalls;
+                  return m;
+                };
+
+                if (httpErrBody === null && lastStreamError === null && aggFinish !== null) {
+                  data = { choices: [{ message: buildMessage(), finish_reason: aggFinish }] };
+                  break;
+                }
+
+                const hasPartial = aggContent.length > 0 || aggReasoning.length > 0 || aggToolCalls.length > 0;
+                const why = httpErrBody !== null ? `HTTP error: ${httpErrBody.substring(0, 200)}`
+                  : lastStreamError !== null ? `stream error: ${lastStreamError.message}${lastStreamError.code ? " [" + lastStreamError.code + "]" : ""}`
+                  : "no finish_reason";
+                console.log(`[Sub-Agent] attempt ${attempt}/3 failed (${why}) - content so far: ${aggContent.length} chars, reasoning: ${aggReasoning.length} chars`);
+
+                if (attempt >= 3) {
+                  if (hasPartial) {
+                    console.log(`[Sub-Agent] all 3 attempts failed - using partial result`);
+                    data = { choices: [{ message: buildMessage(), finish_reason: aggFinish }] };
+                  } else {
+                    return { error: `API Error: stream failed after 3 attempts - ${why}`, filesModified };
+                  }
+                  break;
+                }
+                await new Promise((r) => setTimeout(r, 2000 * attempt));
               }
-              const aggMessage: { role: string; content: string | null; reasoning_content?: string; tool_calls?: typeof aggToolCalls } = { role: "assistant", content: aggContent || null };
-              if (aggReasoning) aggMessage.reasoning_content = aggReasoning;
-              if (aggToolCalls.length > 0) aggMessage.tool_calls = aggToolCalls;
-              const data = { choices: [{ message: aggMessage, finish_reason: aggFinish }] };
               const message = data?.choices?.[0]?.message;
               const parsedMessage = parseSubAgentResponseMessage(message);
               const content = parsedMessage.content;
