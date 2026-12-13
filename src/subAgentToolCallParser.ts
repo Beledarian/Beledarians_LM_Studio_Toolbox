@@ -473,6 +473,38 @@ function parseToolCallFromContent(text: string): ParsedToolCall | null {
   if (!text.trim()) return null;
   const legacyCall = parseToolCallFromLegacySyntax(text);
   if (legacyCall) return legacyCall;
+  const fnTagMatch = text.match(/<function\s*=\s*([a-zA-Z_][\w.-]*)\s*>([\s\S]*?)<\/function>/i);
+  if (fnTagMatch) {
+    const tagToolName = fnTagMatch[1];
+    const inner = fnTagMatch[2] || "";
+    let tagArgs: Record<string, unknown> | null = null;
+    const argsWrap = inner.match(/<args>\s*([\s\S]*?)\s*<\/args>/i);
+    if (argsWrap) {
+      const parsedArgs = tryParseJson(argsWrap[1]);
+      if (isRecord(parsedArgs)) tagArgs = parsedArgs;
+    }
+    if (!tagArgs) {
+      const paramRe = /<parameter\s+name\s*=\s*"([^"]+)"\s*>([\s\S]*?)<\/parameter>/gi;
+      const collected: Record<string, unknown> = {};
+      let foundParam = false;
+      let pm;
+      while ((pm = paramRe.exec(inner)) !== null) {
+        foundParam = true;
+        const rawVal = pm[2].trim();
+        const parsedVal = tryParseJson(rawVal);
+        collected[pm[1]] = parsedVal === undefined ? rawVal : parsedVal;
+      }
+      if (foundParam) tagArgs = collected;
+    }
+    if (!tagArgs) {
+      const bareParsed = tryParseJson(inner.trim());
+      if (isRecord(bareParsed)) tagArgs = bareParsed;
+    }
+    if (tagArgs) {
+      const builtTagCall = buildToolCall(tagToolName, tagArgs);
+      if (builtTagCall) return builtTagCall;
+    }
+  }
   for (const candidateText of extractJsonCandidates(text)) {
     const parsedJson = tryParseJson(candidateText);
     if (parsedJson === undefined) continue;
