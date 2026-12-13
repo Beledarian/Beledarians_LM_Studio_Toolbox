@@ -2563,8 +2563,10 @@ Always assume relative paths are from this directory.`;
 
             if (allowedTools.length > 0) {
               const toolsList = allowedTools.join(", ");
-              currentSystemPrompt += `\n\n## Allowed Tools\nYou have access to the following tools via JSON output: ${toolsList}.\nRefer to the "Tool Usage" section above for the JSON format.\n`;
-              toolsReminder = `\n\n[SYSTEM REMINDER: You have access to tools: ${toolsList}. If you need information you don't have, USE A TOOL. Do not refuse. Format tool calls exactly as: {"tool": "tool_name", "args": {"arg_name": "value"}}]`;
+              const TOOL_ARG_SIGNATURES: Record<string, string> = { read_file: "file_name", list_directory: "directory_path (optional)", save_file: "file_name + content, or files: [{file_name, content}]", replace_text_in_file: "file_name + old_string + new_string", delete_files_by_pattern: "pattern (regex on filenames)", rag_local_files: "query", fuzzy_find_local_files: "fuzzy_find (+ optional path, max_results)", search_file_content: "pattern", wikipedia_search: "query", web_search: "query", duckduckgo_search: "query", fetch_web_content: "url", rag_web_content: "url + query", browser_session_open: "url (+ optional wait_for_selector, include_page_text)", browser_session_control: "read_page / screenshot_path / actions (all optional)", browser_session_close: "(no args)", run_python: "python (+ optional timeout_seconds)", run_javascript: "javascript (+ optional timeout_seconds)" };
+              const argHints = allowedTools.map((t) => `- ${t}(${TOOL_ARG_SIGNATURES[t] ?? "?"})`).join("\n");
+              currentSystemPrompt += `\n\n## Allowed Tools\nYou have access to the following tools via JSON output: ${toolsList}.\nExact argument names (use ONLY these):\n${argHints}\nRefer to the "Tool Usage" section above for the JSON format.\n`;
+              toolsReminder = `\n\n[SYSTEM REMINDER: You have access to tools with EXACT arg names:\n${argHints}\nFormat tool calls exactly as: {"tool": "tool_name", "args": {...}} using those arg names. If you need information you don't have, USE A TOOL. Do not refuse.]`;
             }
             if (allowWeb && allowSubAgentBrowserControl && allowBrowserControl) {
               currentSystemPrompt += `\n\n## Browser Navigation Rule\nFor multi-step browsing/navigation, you MUST use browser_session_open -> browser_session_control -> browser_session_close.\nUse browser_open_page only for one-shot page reads.`;
