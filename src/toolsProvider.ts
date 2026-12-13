@@ -2996,6 +2996,10 @@ Always assume relative paths are from this directory.`;
                       const res = await originalRunPythonImplementation({ python: toolCall.args.python });
                       toolResult = res.stderr ? `Error: ${res.stderr}` : res.stdout;
                     }
+                    if (toolCall.tool === "run_javascript") {
+                      const res = await originalRunJavascriptImplementation({ javascript: toolCall.args.javascript, timeout_seconds: toolCall.args.timeout_seconds });
+                      toolResult = res.stderr ? `Error: ${res.stderr}` : res.stdout;
+                    }
                   }
 
                   if (!toolResult) toolResult = "Error: Tool not found/allowed.";
